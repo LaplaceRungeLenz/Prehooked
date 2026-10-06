@@ -5,13 +5,11 @@
 - Lowered the stationary jump-retract apex from approximately 1.5 blocks to approximately 1 block while retaining
   momentum-scaled releases during unobstructed movement.
 - Changed the Wooden Hook recipe to require a wooden pickaxe instead of a stone pickaxe.
-- Updated release-height regression coverage for the adjusted jump-retract behavior.
 
 ## 1.1.1-gtnh - 2026-08-21
 
 - Prevented a collision-stalled pull from becoming a forward launch when jump-retracting, and lowered the stationary
   jump-retract apex to approximately 1.5 blocks.
-- Added regression coverage for stalled-pull detection, momentum suppression, and the adjusted release height.
 
 ## 1.1.0-gtnh - 2026-08-21
 
@@ -25,7 +23,6 @@
   geometry at its supported four-anchor limit, and expanding the observer synchronization radius for longer ropes.
 - Corrected Red Hook bounded-flight collision coordinates so its synchronized center advances smoothly without an
   occasional prediction snap while the player is still catching up to the previous center.
-- Added configuration generation, bounds, override/restore, and network round-trip regression coverage.
 
 ## 1.0.3-gtnh - 2026-08-17
 
@@ -69,5 +66,3 @@
 - Integrated hooks as Baubles Expanded universal accessories and enforced a single equipped hook.
 - Added configurable hook lookup locations and state synchronization interval.
 - Added English and Simplified Chinese localization.
-- Added 12 automated tests and an opt-in full-environment client self-test.
-- Validated one release binary with GTNH `2.9.0-beta-2` and `2.8.4`.

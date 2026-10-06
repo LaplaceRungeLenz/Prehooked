@@ -15,7 +15,6 @@
  *  - runtimeOnly("g:n:v:c"): if you don't need this at compile time, but want it to be present at runtime
  *       Available at runtime for mods depending on this mod
  *  - annotationProcessor("g:n:v:c"): mostly for java compiler plugins, if you know you need this, use it, otherwise don't worry
- *  - testCONFIG("g:n:v:c") - replace CONFIG by one of the above (except api), same as above but for the test sources instead of main
  *
  *  - shadowImplementation("g:n:v:c"): effectively the same as API, but the dependency is included in your jar under a renamed package name
  *       Requires you to enable usesShadowedDependencies in gradle.properties
@@ -40,5 +39,4 @@ dependencies {
     api("com.github.GTNewHorizons:Baubles-Expanded:2.1.19-GTNH:dev") {
         transitive = false
     }
-    testImplementation("junit:junit:4.13.2")
 }

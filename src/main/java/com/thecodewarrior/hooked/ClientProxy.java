@@ -10,14 +10,11 @@ import net.minecraftforge.common.MinecraftForge;
 
 import com.thecodewarrior.hooked.client.ClientInputHandler;
 import com.thecodewarrior.hooked.client.HookRenderHandler;
-import com.thecodewarrior.hooked.client.HookedConfigSyncSelfTest;
-import com.thecodewarrior.hooked.client.HookedSelfTest;
 import com.thecodewarrior.hooked.common.HookData;
 import com.thecodewarrior.hooked.common.HookSettings;
 import com.thecodewarrior.hooked.network.MessageHookSync;
 
 import cpw.mods.fml.common.FMLCommonHandler;
-import cpw.mods.fml.common.event.FMLLoadCompleteEvent;
 import cpw.mods.fml.common.event.FMLPreInitializationEvent;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
@@ -37,12 +34,6 @@ public final class ClientProxy extends CommonProxy {
         FMLCommonHandler.instance()
             .bus()
             .register(this);
-    }
-
-    @Override
-    public void loadComplete(FMLLoadCompleteEvent event) {
-        HookedSelfTest.registerIfEnabled();
-        HookedConfigSyncSelfTest.registerIfEnabled();
     }
 
     @Override

@@ -47,7 +47,7 @@ Default controls:
 The fire key can be changed under Minecraft Controls. See [configuration](docs/CONFIGURATION.md) or the Chinese
 installation guide for configuration details.
 
-## Build and verification
+## Build
 
 Use the Java version selected by `.java-version`, then run:
 
@@ -55,12 +55,9 @@ Use the Java version selected by `.java-version`, then run:
 .\gradlew.bat build
 ```
 
-The build runs formatting, Checkstyle, and the automated test suite and creates production and sources JARs under
-`build/libs`. The release candidate was also exercised in complete official GTNH client/server fixtures; see
-[docs/VALIDATION.md](docs/VALIDATION.md) for the exact evidence and checksum.
-
-The in-game release self-test is opt-in and inert during normal play. Maintainers may start a QA client with
-`-Dhooked.selfTest=true`; it must never be enabled in a normal pack launch.
+The build runs Spotless and Checkstyle checks and creates production and sources JARs under `build/libs`.
+CI also verifies the production JAR's metadata, embedded licenses, and Java 8 bytecode, and records SHA-256
+checksums for the build artifacts. Tagged releases include `SHA256SUMS.txt` for their attached JARs.
 
 ## Credits and licensing
 

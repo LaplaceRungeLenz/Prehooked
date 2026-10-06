@@ -1,0 +1,57 @@
+name: Build
+
+on:
+  pull_request:
+    branches: [ master, main ]
+  push:
+    branches: [ master, main ]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: zulu
+          java-version: |
+            8
+            17
+            21
+            25
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build and check formatting
+        run: bash ./gradlew --no-daemon --console=plain build
+      - name: Verify production JAR and record checksums
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import zipfile
+
+          jars = list(pathlib.Path("build/libs").glob("*.jar"))
+          production = [path for path in jars if not path.stem.endswith(("-sources", "-dev", "-api", "-javadoc"))]
+          assert len(production) == 1, production
+          with zipfile.ZipFile(production[0]) as jar:
+              assert jar.testzip() is None
+              names = set(jar.namelist())
+              required = {"mcmod.info", "LICENSE", "NOTICE.md", "META-INF/licenses/Hooked-MIT.txt",
+                          "com/thecodewarrior/hooked/HookedMod.class"}
+              assert required <= names, required - names
+              assert json.loads(jar.read("mcmod.info"))["modList"][0]["modid"] == "hooked"
+              for name in names:
+                  assert "SelfTest" not in name, name
+                  if name.endswith(".class"):
+                      bytecode = jar.read(name)
+                      assert bytecode[:4] == b"\xca\xfe\xba\xbe", name
+                      assert int.from_bytes(bytecode[6:8], "big") <= 52, name
+          PY
+          cd build/libs
+          sha256sum -- *.jar > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: prehooked-build
+          path: build/libs/
