@@ -13,7 +13,12 @@ tooltip.hooked.hook_wood.info=A simple solution for ditches and trees.
 tooltip.hooked.hook_iron.info=Two anchors make midair traversal much easier.
 tooltip.hooked.hook_diamond.info=Four anchors and excellent pulling speed.
 tooltip.hooked.hook_red.info=Bounded flight inside the region defined by its anchors.
+tooltip.hooked.hook_red.pull=Pulls toward the center of its planted anchors.
 tooltip.hooked.hook_ender.info=Fast. Very, very fast.
-tooltip.hooked.controls=%s: fire; sneak + %s: retract aimed hook; jump: retract all
+tooltip.hooked.controls=%s: fire; Shift + %s: retract aimed hook
+tooltip.hooked.release=%s: release all; sneak to release without jumping
 
 key.hooked.fire=Fire Hook
+key.hooked.retract=Retract Aimed Hook (hold Shift)
+key.hooked.release=Release All Hooks
+key.categories.hooked=Prehooked

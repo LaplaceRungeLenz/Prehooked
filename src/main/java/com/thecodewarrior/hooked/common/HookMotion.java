@@ -1,48 +1,30 @@
 package com.thecodewarrior.hooked.common;
 
-/** Shared motion calculations for releasing planted hooks. */
+/** Tick-based movement shared by the predicting client and the server. */
 public final class HookMotion {
 
-    public static final double VANILLA_JUMP_SPEED = 0.41999998688697815D;
-    /** Reaches an apex of approximately 1 block under vanilla 1.7.10 gravity. */
-    public static final double BASE_RELEASE_JUMP_SPEED = 0.37D;
-    private static final double STALLED_HORIZONTAL_SPEED_SQUARED = 1.0E-6D;
-    private static final double UNFINISHED_HORIZONTAL_PULL_SQUARED = 1.0E-4D;
-    private static final double MOMENTUM_MULTIPLIER = 1.25D;
-    private static final double MOMENTUM_LIFT_FACTOR = 0.30D;
-    private static final double MAX_MOMENTUM_LIFT = 0.45D;
-    private static final double MAX_UPWARD_SPEED = 2.50D;
+    private static final double STOP_DISTANCE = 0.2D;
 
     private HookMotion() {}
 
-    public static Vec3 releaseVelocity(Vec3 suppliedMotion, double baseJumpSpeed) {
-        return releaseVelocity(suppliedMotion, baseJumpSpeed, true);
+    static Vec3 pullVelocity(Vec3 displacement, double speed, boolean creative) {
+        Vec3 pull = displacement.clampLength(speed);
+        return !creative && pull.length() < STOP_DISTANCE ? Vec3.ZERO : pull;
     }
 
-    public static Vec3 releaseVelocity(Vec3 suppliedMotion, double baseJumpSpeed, boolean preserveMomentum) {
-        Vec3 motion = preserveMomentum && suppliedMotion != null ? suppliedMotion : Vec3.ZERO;
-        double x = finiteOrZero(motion.x);
-        double y = finiteOrZero(motion.y);
-        double z = finiteOrZero(motion.z);
-        double jump = Math.max(0.0D, finiteOrZero(baseJumpSpeed));
-        double speed = Math.sqrt(x * x + y * y + z * z);
-        double momentumLift = Math.min(MAX_MOMENTUM_LIFT, speed * MOMENTUM_LIFT_FACTOR);
-        double upward = Math.max(jump + momentumLift, Math.max(0.0D, y) * MOMENTUM_MULTIPLIER);
-
-        return new Vec3(x * MOMENTUM_MULTIPLIER, Math.min(MAX_UPWARD_SPEED, upward), z * MOMENTUM_MULTIPLIER);
+    static Vec3 releaseVelocity(Vec3 actualTravel) {
+        return new Vec3(actualTravel.x, Math.max(0.75D, actualTravel.y), actualTravel.z);
     }
 
-    static boolean isPullStalled(Vec3 actualMotion, Vec3 remainingPull, boolean collidedHorizontally) {
-        if (!collidedHorizontally || actualMotion == null || remainingPull == null) {
-            return false;
+    static boolean hasMomentum(Vec3 momentum) {
+        return momentum != null && (momentum.x * momentum.x + momentum.z * momentum.z >= STOP_DISTANCE * STOP_DISTANCE
+            || momentum.y >= STOP_DISTANCE);
+    }
+
+    static Vec3 nextMomentum(Vec3 motion, boolean groundOrWater) {
+        if (groundOrWater) {
+            return motion.scale(0.75D);
         }
-        double horizontalSpeedSquared = actualMotion.x * actualMotion.x + actualMotion.z * actualMotion.z;
-        double horizontalPullSquared = remainingPull.x * remainingPull.x + remainingPull.z * remainingPull.z;
-        return horizontalSpeedSquared <= STALLED_HORIZONTAL_SPEED_SQUARED
-            && horizontalPullSquared > UNFINISHED_HORIZONTAL_PULL_SQUARED;
-    }
-
-    private static double finiteOrZero(double value) {
-        return Double.isNaN(value) || Double.isInfinite(value) ? 0.0D : value;
+        return new Vec3(motion.x * 0.95D, motion.y * 0.9D - 0.08D, motion.z * 0.95D);
     }
 }

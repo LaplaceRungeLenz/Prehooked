@@ -35,7 +35,7 @@
 dependencies {
     // 2.1.19 is the Baubles Expanded version bundled by GTNH 2.8.4.
     // Compiling against the oldest supported API keeps the same artifact binary-compatible
-    // with GTNH 2.9.0-beta-2, which bundles 2.2.21.
+    // with GTNH 2.9.2, which bundles 2.2.29.
     api("com.github.GTNewHorizons:Baubles-Expanded:2.1.19-GTNH:dev") {
         transitive = false
     }

@@ -76,7 +76,7 @@ public final class HookSettings {
                 source.getRetractSpeed(),
                 defaults.getRetractSpeed(),
                 HookStats.MIN_SPEED,
-                HookStats.MAX_SPEED));
+                HookStats.MAX_RETRACT_SPEED));
     }
 
     private static double finiteClamp(double value, double fallback, double minimum, double maximum) {

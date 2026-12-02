@@ -1,8 +1,6 @@
 package com.thecodewarrior.hooked.network;
 
-import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -18,7 +16,6 @@ public final class ServerActionQueue {
     private static final int MAX_ACTIONS_PER_TICK = 256;
     private static final ConcurrentLinkedQueue<Action> ACTIONS = new ConcurrentLinkedQueue<Action>();
     private static final AtomicInteger ACTION_COUNT = new AtomicInteger();
-    private static final Map<UUID, RedMovement> RED_MOVEMENTS = new ConcurrentHashMap<UUID, RedMovement>();
 
     private ServerActionQueue() {}
 
@@ -32,12 +29,6 @@ public final class ServerActionQueue {
 
     public static void enqueueRetractAll(EntityPlayerMP player, boolean boost) {
         enqueue(new RetractAll(player, boost));
-    }
-
-    public static void enqueueRedMovement(EntityPlayerMP player, float strafe, float forward, float vertical) {
-        if (isUsable(player)) {
-            RED_MOVEMENTS.put(player.getUniqueID(), new RedMovement(player, strafe, forward, vertical));
-        }
     }
 
     private static void enqueue(Action action) {
@@ -63,12 +54,6 @@ public final class ServerActionQueue {
             processed++;
         }
 
-        for (Map.Entry<UUID, RedMovement> entry : RED_MOVEMENTS.entrySet()) {
-            RedMovement movement = entry.getValue();
-            if (RED_MOVEMENTS.remove(entry.getKey(), movement) && isUsable(movement.player)) {
-                movement.apply();
-            }
-        }
     }
 
     private static boolean isUsable(EntityPlayerMP player) {
@@ -134,23 +119,4 @@ public final class ServerActionQueue {
         }
     }
 
-    private static final class RedMovement extends Action {
-
-        private final float strafe;
-        private final float forward;
-        private final float vertical;
-
-        private RedMovement(EntityPlayerMP player, float strafe, float forward, float vertical) {
-            super(player);
-            this.strafe = strafe;
-            this.forward = forward;
-            this.vertical = vertical;
-        }
-
-        @Override
-        protected void apply() {
-            HookData.get(player)
-                .moveRedHook(strafe, forward, vertical);
-        }
-    }
 }

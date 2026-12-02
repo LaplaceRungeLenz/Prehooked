@@ -10,6 +10,8 @@ public final class HookStats {
     public static final double MIN_SPEED = 0.01D;
     public static final double MAX_SPEED = 128.0D;
 
+    public static final double MAX_RETRACT_SPEED = 256.0D;
+
     private final int maxAnchors;
     private final double range;
     private final double projectileSpeed;

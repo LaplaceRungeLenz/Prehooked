@@ -10,7 +10,6 @@ import net.minecraftforge.common.util.ForgeDirection;
 import com.thecodewarrior.hooked.HookedMod;
 import com.thecodewarrior.hooked.common.HookAnchor;
 import com.thecodewarrior.hooked.common.HookData;
-import com.thecodewarrior.hooked.common.HookStats;
 import com.thecodewarrior.hooked.common.HookStatus;
 import com.thecodewarrior.hooked.common.Vec3;
 
@@ -21,11 +20,10 @@ import io.netty.buffer.ByteBuf;
 
 public final class MessageHookSync implements IMessage {
 
-    private static final int MAX_HOOKS = HookStats.MAX_ANCHORS;
+    private static final int MAX_HOOKS = HookData.MAX_VISIBLE_HOOKS;
 
     private int entityId;
     private int hookTypeOrdinal = -1;
-    private double redVerticalOffset;
     private final List<HookAnchor> hooks = new ArrayList<HookAnchor>();
 
     public MessageHookSync() {}
@@ -36,7 +34,6 @@ public final class MessageHookSync implements IMessage {
         message.hookTypeOrdinal = data.getHookType() == null ? -1
             : data.getHookType()
                 .ordinal();
-        message.redVerticalOffset = data.getRedVerticalOffset();
         for (HookAnchor hook : data.getHooks()) {
             HookAnchor copy = new HookAnchor(
                 hook.getId(),
@@ -53,7 +50,7 @@ public final class MessageHookSync implements IMessage {
                 hook.getPosition()
                     .copy());
             copy.setStatus(hook.getStatus());
-            copy.setWeight(hook.getWeight());
+            copy.setTravelled(hook.hasTravelled());
             message.hooks.add(copy);
         }
         return message;
@@ -71,15 +68,10 @@ public final class MessageHookSync implements IMessage {
         return hooks;
     }
 
-    public double getRedVerticalOffset() {
-        return redVerticalOffset;
-    }
-
     @Override
     public void fromBytes(ByteBuf buffer) {
         entityId = buffer.readInt();
         hookTypeOrdinal = buffer.readByte();
-        redVerticalOffset = buffer.readDouble();
         hooks.clear();
         int count = Math.min(buffer.readUnsignedByte(), MAX_HOOKS);
         for (int index = 0; index < count; index++) {
@@ -94,7 +86,7 @@ public final class MessageHookSync implements IMessage {
             ForgeDirection side = ForgeDirection.getOrientation(buffer.readByte());
             hook.plant(blockX, blockY, blockZ, side, position);
             hook.setStatus(status);
-            hook.setWeight(buffer.readDouble());
+            hook.setTravelled(buffer.readBoolean());
             hooks.add(hook);
         }
     }
@@ -103,7 +95,6 @@ public final class MessageHookSync implements IMessage {
     public void toBytes(ByteBuf buffer) {
         buffer.writeInt(entityId);
         buffer.writeByte(hookTypeOrdinal);
-        buffer.writeDouble(redVerticalOffset);
         int count = Math.min(MAX_HOOKS, hooks.size());
         buffer.writeByte(count);
         for (int index = 0; index < count; index++) {
@@ -125,7 +116,7 @@ public final class MessageHookSync implements IMessage {
             buffer.writeByte(
                 hook.getSide()
                     .ordinal());
-            buffer.writeDouble(hook.getWeight());
+            buffer.writeBoolean(hook.hasTravelled());
         }
     }
 

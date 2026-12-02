@@ -1,11 +1,12 @@
 package com.thecodewarrior.hooked.client;
 
-import java.util.Random;
-
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.client.renderer.Tessellator;
 import net.minecraft.entity.player.EntityPlayer;
+import net.minecraft.util.MathHelper;
 import net.minecraft.util.ResourceLocation;
+import net.minecraft.world.World;
 import net.minecraftforge.client.event.RenderWorldLastEvent;
 
 import org.lwjgl.opengl.GL11;
@@ -13,7 +14,6 @@ import org.lwjgl.opengl.GL11;
 import com.thecodewarrior.hooked.HookedMod;
 import com.thecodewarrior.hooked.common.HookAnchor;
 import com.thecodewarrior.hooked.common.HookData;
-import com.thecodewarrior.hooked.common.HookStatus;
 import com.thecodewarrior.hooked.common.HookType;
 import com.thecodewarrior.hooked.common.Vec3;
 
@@ -22,8 +22,6 @@ import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 public final class HookRenderHandler {
 
     private static final double CHAIN_HALF_WIDTH = 0.5D;
-    private static final double FIRST_PERSON_CAMERA_CLEARANCE = 1.25D;
-    private static final Random PARTICLE_RANDOM = new Random();
     private static final HookHeadModel HOOK_HEAD_MODEL = new HookHeadModel();
 
     @SubscribeEvent
@@ -50,9 +48,14 @@ public final class HookRenderHandler {
         GL11.glEnable(GL11.GL_BLEND);
         GL11.glBlendFunc(GL11.GL_SRC_ALPHA, GL11.GL_ONE_MINUS_SRC_ALPHA);
 
+        float previousLightX = OpenGlHelper.lastBrightnessX;
+        float previousLightY = OpenGlHelper.lastBrightnessY;
+        minecraft.entityRenderer.enableLightmap(partial);
         for (Object object : minecraft.theWorld.playerEntities) {
             renderPlayerHooks(minecraft, (EntityPlayer) object, partial);
         }
+        OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, previousLightX, previousLightY);
+        minecraft.entityRenderer.disableLightmap(partial);
 
         GL11.glPopMatrix();
         GL11.glPopAttrib();
@@ -66,77 +69,22 @@ public final class HookRenderHandler {
             return;
         }
 
-        Vec3 waist = new Vec3(
-            interpolate(player.lastTickPosX, player.posX, partial),
-            interpolate(player.lastTickPosY, player.posY, partial) + player.getEyeHeight() * 0.5D,
-            interpolate(player.lastTickPosZ, player.posZ, partial));
-
+        Vec3 waist = Vec3.waist(player)
+            .add(
+                new Vec3(
+                    player.lastTickPosX - player.posX,
+                    player.lastTickPosY - player.posY,
+                    player.lastTickPosZ - player.posZ).scale(1.0D - partial));
         for (HookAnchor hook : data.getHooks()) {
-            float alpha = hook.getStatus() == HookStatus.RETRACTING ? 0.55F : 1.0F;
-            Vec3 chainStart = waist;
-            if (player == minecraft.thePlayer && minecraft.gameSettings.thirdPersonView == 0) {
-                Vec3 eye = new Vec3(
-                    interpolate(player.lastTickPosX, player.posX, partial),
-                    interpolate(player.lastTickPosY, player.posY, partial) + player.getEyeHeight(),
-                    interpolate(player.lastTickPosZ, player.posZ, partial));
-                chainStart = clipPastCamera(waist, hook.getPosition(), eye);
+            Vec3 position = hook.interpolatePosition(partial);
+            if (type != HookType.RED && type != HookType.ENDER) {
+                renderChain(minecraft, type, waist, position);
             }
-            renderChain(minecraft, type, chainStart, hook.getPosition(), alpha);
-            renderHookHead(minecraft, type, hook, alpha);
-            if (type == HookType.ENDER) {
-                spawnEnderParticles(minecraft, waist, hook.getPosition());
-            }
+            renderHookHead(minecraft, type, hook, position);
         }
     }
 
-    private static Vec3 clipPastCamera(Vec3 start, Vec3 end, Vec3 camera) {
-        Vec3 segment = end.subtract(start);
-        double length = segment.length();
-        if (length < 1.0E-5D) {
-            return end;
-        }
-        Vec3 normal = segment.scale(1.0D / length);
-        Vec3 relative = start.subtract(camera);
-        double projection = relative.dot(normal);
-        double discriminant = projection * projection - relative.lengthSquared()
-            + FIRST_PERSON_CAMERA_CLEARANCE * FIRST_PERSON_CAMERA_CLEARANCE;
-        if (discriminant <= 0.0D) {
-            return start;
-        }
-        double exitDistance = -projection + Math.sqrt(discriminant);
-        return start.add(normal.scale(Math.max(0.0D, Math.min(length, exitDistance))));
-    }
-
-    private static void spawnEnderParticles(Minecraft minecraft, Vec3 start, Vec3 end) {
-        Vec3 delta = end.subtract(start);
-        double length = delta.length();
-        if (length <= 2.0D) {
-            return;
-        }
-        Vec3 normal = delta.scale(1.0D / length);
-        // The original emits dense portal particles along the whole rope. A render-time
-        // probability keeps the same effect without tying it to the server tick rate.
-        for (double distance = 1.0D; distance < length; distance += 0.25D) {
-            if (PARTICLE_RANDOM.nextInt(8) != 0) {
-                continue;
-            }
-            Vec3 position = start.add(normal.scale(distance));
-            double jitterX = PARTICLE_RANDOM.nextDouble() * 0.1D - 0.05D;
-            double jitterY = PARTICLE_RANDOM.nextDouble() * 0.1D - 0.05D;
-            double jitterZ = PARTICLE_RANDOM.nextDouble() * 0.1D - 0.05D;
-            double direction = PARTICLE_RANDOM.nextBoolean() ? 1.0D : -1.0D;
-            minecraft.theWorld.spawnParticle(
-                "portal",
-                position.x + jitterX,
-                position.y + jitterY + 0.1D,
-                position.z + jitterZ,
-                normal.x * direction + jitterX,
-                normal.y * direction - 0.65D + jitterY,
-                normal.z * direction + jitterZ);
-        }
-    }
-
-    private static void renderChain(Minecraft minecraft, HookType type, Vec3 start, Vec3 end, float alpha) {
+    private static void renderChain(Minecraft minecraft, HookType type, Vec3 start, Vec3 end) {
         Vec3 axis = end.subtract(start);
         double length = axis.length();
         if (length < 1.0E-5D) {
@@ -151,31 +99,53 @@ public final class HookRenderHandler {
             .normalize()
             .scale(CHAIN_HALF_WIDTH);
 
-        GL11.glColor4f(1.0F, 1.0F, 1.0F, alpha);
+        GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         minecraft.getTextureManager()
             .bindTexture(texture(type, "chain1"));
-        drawRibbon(start, end, firstWidth, length);
+        drawRibbon(minecraft.theWorld, start, end, firstWidth, length);
         minecraft.getTextureManager()
             .bindTexture(texture(type, "chain2"));
-        drawRibbon(start, end, secondWidth, length);
+        drawRibbon(minecraft.theWorld, start, end, secondWidth, length);
     }
 
-    private static void drawRibbon(Vec3 start, Vec3 end, Vec3 width, double length) {
+    private static void drawRibbon(World world, Vec3 start, Vec3 end, Vec3 width, double length) {
         Tessellator tessellator = Tessellator.instance;
+        Vec3 direction = start.subtract(end)
+            .scale(1.0D / length);
+        // Sample successive chain links so a rope spans the same light gradient as the world.
+        int segments = Math.max(1, Math.min(256, (int) Math.ceil(length)));
         tessellator.startDrawingQuads();
-        tessellator.addVertexWithUV(start.x + width.x, start.y + width.y, start.z + width.z, 0.0D, length);
-        tessellator.addVertexWithUV(start.x - width.x, start.y - width.y, start.z - width.z, 1.0D, length);
-        tessellator.addVertexWithUV(end.x - width.x, end.y - width.y, end.z - width.z, 1.0D, 0.0D);
-        tessellator.addVertexWithUV(end.x + width.x, end.y + width.y, end.z + width.z, 0.0D, 0.0D);
+        Vec3 from = end;
+        double u = 0.0D;
+        for (int i = 1; i <= segments; i++) {
+            double v = length * i / segments;
+            Vec3 to = end.add(direction.scale(v));
+            tessellator.setBrightness(lightAt(world, from));
+            tessellator.addVertexWithUV(from.x + width.x, from.y + width.y, from.z + width.z, 0.0D, u);
+            tessellator.addVertexWithUV(from.x - width.x, from.y - width.y, from.z - width.z, 1.0D, u);
+            tessellator.addVertexWithUV(to.x - width.x, to.y - width.y, to.z - width.z, 1.0D, v);
+            tessellator.addVertexWithUV(to.x + width.x, to.y + width.y, to.z + width.z, 0.0D, v);
+            from = to;
+            u = v;
+        }
         tessellator.draw();
     }
 
-    private static void renderHookHead(Minecraft minecraft, HookType type, HookAnchor hook, float alpha) {
+    private static int lightAt(World world, Vec3 pos) {
+        return world.getLightBrightnessForSkyBlocks(
+            MathHelper.floor_double(pos.x),
+            MathHelper.floor_double(pos.y),
+            MathHelper.floor_double(pos.z),
+            1);
+    }
+
+    private static void renderHookHead(Minecraft minecraft, HookType type, HookAnchor hook, Vec3 position) {
+        int light = lightAt(minecraft.theWorld, position);
+        OpenGlHelper.setLightmapTextureCoords(OpenGlHelper.lightmapTexUnit, light & 0xFFFF, light >>> 16);
         minecraft.getTextureManager()
             .bindTexture(texture(type, "hook"));
-        GL11.glColor4f(1.0F, 1.0F, 1.0F, alpha);
+        GL11.glColor4f(1.0F, 1.0F, 1.0F, 1.0F);
         GL11.glPushMatrix();
-        Vec3 position = hook.getPosition();
         Vec3 direction = hook.getDirection()
             .normalize();
         GL11.glTranslated(position.x, position.y, position.z);

@@ -9,6 +9,7 @@ import net.minecraft.entity.player.EntityPlayer;
 import net.minecraftforge.common.MinecraftForge;
 
 import com.thecodewarrior.hooked.client.ClientInputHandler;
+import com.thecodewarrior.hooked.client.HookParticles;
 import com.thecodewarrior.hooked.client.HookRenderHandler;
 import com.thecodewarrior.hooked.common.HookData;
 import com.thecodewarrior.hooked.common.HookSettings;
@@ -31,6 +32,11 @@ public final class ClientProxy extends CommonProxy {
         super.preInit(event);
         ClientInputHandler.register();
         MinecraftForge.EVENT_BUS.register(new HookRenderHandler());
+        HookParticles particles = new HookParticles();
+        MinecraftForge.EVENT_BUS.register(particles);
+        FMLCommonHandler.instance()
+            .bus()
+            .register(particles);
         FMLCommonHandler.instance()
             .bus()
             .register(this);

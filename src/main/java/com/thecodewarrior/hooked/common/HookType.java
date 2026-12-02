@@ -4,22 +4,17 @@ import com.thecodewarrior.hooked.HookedConfig;
 
 public enum HookType {
 
-    WOOD(1, 8.0D, 0.4D, 0.2D, 0.5D, 0.5D, 0x8B5A2B),
-    // Vanilla free fall approaches 3.92 blocks/tick. Iron is slightly slower;
-    // Diamond is deliberately faster so it can overtake a falling player.
-    IRON(2, 16.0D, 3.6D, 0.4D, 0.5D, 0.5D, 0xC9CED3),
-    DIAMOND(4, 24.0D, 5.0D, 1.0D, 1.0D, 0.5D, 0x55FFFF),
-    RED(4, 24.0D, 1.2D, 1.0D, 1.0D, 0.5D, 0xFF3030),
-    ENDER(1, 64.0D, 64.0D, 2.25D, 2.25D, 0.5D, 0x9D4EDD);
+    WOOD(1, 16.0D, 0.6D, 0.3D, 1.2D, 0x8B5A2B),
+    IRON(2, 32.0D, 1.2D, 0.6D, 2.4D, 0xC9CED3),
+    DIAMOND(4, 64.0D, 2.4D, 1.2D, 4.8D, 0x55FFFF),
+    RED(3, 16.0D, 0.4D, 0.3D, 0.8D, 0xFF3030),
+    ENDER(1, 96.0D, 96.0D, 2.4D, 192.0D, 0x9D4EDD);
 
     private final HookStats defaultStats;
-    private final double hookLength;
     private final int color;
 
-    HookType(int count, double range, double projectileSpeed, double pullSpeed, double retractSpeed, double hookLength,
-        int color) {
+    HookType(int count, double range, double projectileSpeed, double pullSpeed, double retractSpeed, int color) {
         this.defaultStats = new HookStats(count, range, projectileSpeed, pullSpeed, retractSpeed);
-        this.hookLength = hookLength;
         this.color = color;
     }
 
@@ -44,6 +39,10 @@ public enum HookType {
         return getStats().getPullSpeed();
     }
 
+    public boolean usesFlight() {
+        return this == RED && HookedConfig.isRedHookFlightEnabled();
+    }
+
     /** @deprecated Since 1.1.0; use {@link #getPullSpeed()}. */
     @Deprecated
     public double getPullStrength() {
@@ -59,7 +58,7 @@ public enum HookType {
     }
 
     public double getHookLength() {
-        return hookLength;
+        return 0.15D;
     }
 
     public int getColor() {

@@ -1,5 +1,7 @@
 package com.thecodewarrior.hooked.common;
 
+import net.minecraft.block.material.Material;
+import net.minecraft.enchantment.EnchantmentHelper;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraftforge.event.entity.EntityEvent.EntityConstructing;
@@ -14,6 +16,7 @@ import com.thecodewarrior.hooked.network.ServerActionQueue;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.PlayerEvent.PlayerChangedDimensionEvent;
 import cpw.mods.fml.common.gameevent.PlayerEvent.PlayerLoggedInEvent;
+import cpw.mods.fml.common.gameevent.PlayerEvent.PlayerLoggedOutEvent;
 import cpw.mods.fml.common.gameevent.PlayerEvent.PlayerRespawnEvent;
 import cpw.mods.fml.common.gameevent.TickEvent;
 
@@ -28,7 +31,7 @@ public final class HookEvents {
 
     @SubscribeEvent
     public void onPlayerTick(TickEvent.PlayerTickEvent event) {
-        if (event.phase == TickEvent.Phase.END) {
+        if (event.phase == TickEvent.Phase.START) {
             HookData.get(event.player)
                 .tick();
         }
@@ -43,9 +46,15 @@ public final class HookEvents {
 
     @SubscribeEvent
     public void onBreakSpeed(BreakSpeed event) {
-        if (!event.entityPlayer.onGround && HookData.get(event.entityPlayer)
+        EntityPlayer player = event.entityPlayer;
+        if (HookData.get(player)
             .hasPlantedHooks()) {
-            event.newSpeed *= 5.0F;
+            if (!player.onGround) {
+                event.newSpeed *= 5.0F;
+            }
+            if (player.isInsideOfMaterial(Material.water) && !EnchantmentHelper.getAquaAffinityModifier(player)) {
+                event.newSpeed *= 5.0F;
+            }
         }
     }
 
@@ -67,6 +76,14 @@ public final class HookEvents {
     }
 
     @SubscribeEvent
+    public void onLogout(PlayerLoggedOutEvent event) {
+        if (event.player instanceof EntityPlayerMP) {
+            HookData.get(event.player)
+                .endFlight();
+        }
+    }
+
+    @SubscribeEvent
     public void onRespawn(PlayerRespawnEvent event) {
         if (event.player instanceof EntityPlayerMP) {
             syncSettingsTo((EntityPlayerMP) event.player);
@@ -78,8 +95,9 @@ public final class HookEvents {
     @SubscribeEvent
     public void onChangedDimension(PlayerChangedDimensionEvent event) {
         if (event.player instanceof EntityPlayerMP) {
-            HookData.get(event.player)
-                .retractAll(false);
+            HookData data = HookData.get(event.player);
+            data.clear();
+            data.syncTo((EntityPlayerMP) event.player);
         }
     }
 

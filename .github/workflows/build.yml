@@ -39,6 +39,7 @@ jobs:
               assert jar.testzip() is None
               names = set(jar.namelist())
               required = {"mcmod.info", "LICENSE", "NOTICE.md", "META-INF/licenses/Hooked-MIT.txt",
+                          "META-INF/licenses/ReHooked-BSD-2-Clause.txt",
                           "com/thecodewarrior/hooked/HookedMod.class"}
               assert required <= names, required - names
               assert json.loads(jar.read("mcmod.info"))["modList"][0]["modid"] == "hooked"

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0-gtnh - 2026-12-03
+
+- Matched the five existing hooks to ReHooked 1.8.3 for Minecraft 1.20.1, including eye-level firing, extension
+  and return speeds, multi-anchor pulling, and release momentum based on actual movement.
+- Changed Red Hook flight to require two planted anchors and restored it after removing an Angel Ring mid-flight.
+- Added independent bindings for firing, targeted retraction, and release. Red and Ender hooks use particle trails.
+- Migrated the previous per-tier defaults on first load while retaining customized values. Updated the target pack
+  to GT New Horizons 2.9.2 with Baubles Expanded 2.2.29-GTNH.
+
 ## 1.1.2-gtnh - 2026-08-29
 
 - Lowered the stationary jump-retract apex from approximately 1.5 blocks to approximately 1 block while retaining

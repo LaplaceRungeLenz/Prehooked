@@ -3,22 +3,20 @@ package com.thecodewarrior.hooked.common;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
-import net.minecraft.block.Block;
 import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.entity.player.EntityPlayerMP;
 import net.minecraft.item.ItemStack;
 import net.minecraft.nbt.NBTTagCompound;
 import net.minecraft.nbt.NBTTagList;
-import net.minecraft.network.play.server.S12PacketEntityVelocity;
-import net.minecraft.potion.Potion;
 import net.minecraft.util.MovingObjectPosition;
 import net.minecraft.world.World;
-import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.common.IExtendedEntityProperties;
 import net.minecraftforge.common.util.Constants;
 import net.minecraftforge.common.util.ForgeDirection;
@@ -34,20 +32,25 @@ import cpw.mods.fml.common.network.NetworkRegistry.TargetPoint;
 public final class HookData implements IExtendedEntityProperties {
 
     public static final String IDENTIFIER = HookedMod.MODID + ":hooks";
+    public static final int COOLDOWN_TICKS = 6;
+    public static final int MAX_VISIBLE_HOOKS = HookStats.MAX_ANCHORS * 2;
     private static final int SYNC_RANGE = 160;
-    private static final double RED_MOVEMENT_SPEED = 0.25D;
-    private static final double CLOSE_WALL_SIGHT_DISTANCE = 1.0D;
-    private static final int LOCAL_RELEASE_GRACE_TICKS = 20;
+    // ReHooked clips from the projectile position to its projected eye position (0.85 * its 0.5-block height).
+    private static final Vec3 PROJECTILE_EYE_OFFSET = new Vec3(0.0D, 0.425D, 0.0D);
 
     private final List<HookAnchor> hooks = new ArrayList<HookAnchor>();
+    private final Map<UUID, Integer> pendingRetractions = new HashMap<UUID, Integer>();
     private EntityPlayer player;
     private HookType hookType;
     private Vec3 center;
-    private double redVerticalOffset;
+    private Vec3 lastPosition;
+    private Vec3 momentum;
+    private Vec3 lastPullBeforeRelease;
     private int cooldown;
     private int ticksSinceSync;
-    private int localReleaseGraceTicks;
-    private boolean pullStoppedByCollision;
+    private boolean boundedFlight;
+    private boolean grantedPermission;
+    private boolean startedFlying;
     private boolean dirty;
 
     public static HookData get(EntityPlayer player) {
@@ -82,104 +85,80 @@ public final class HookData implements IExtendedEntityProperties {
     }
 
     public boolean hasPlantedHooks() {
-        for (HookAnchor hook : hooks) {
-            if (hook.getStatus() == HookStatus.PLANTED) {
-                return true;
-            }
-        }
-        return false;
+        return countPlanted() > 0;
     }
 
     public void fire(Vec3 requestedDirection) {
         if (player == null || player.worldObj.isRemote || cooldown > 0) {
             return;
         }
-
-        fireInternal(requestedDirection);
-    }
-
-    /** Immediately mirrors a fire action for the owning client while the server validates it. */
-    public void predictFire(Vec3 requestedDirection) {
-        if (player == null || !player.worldObj.isRemote || !HookedMod.proxy.isLocalPlayer(player) || cooldown > 0) {
-            return;
-        }
-
-        localReleaseGraceTicks = 0;
-        fireInternal(requestedDirection);
-    }
-
-    private void fireInternal(Vec3 requestedDirection) {
-
         ItemStack stack = ItemHook.findUsableHook(player);
         HookType type = ItemHook.getType(stack);
         if (type == null) {
-            clear(!player.worldObj.isRemote);
+            clear();
             return;
         }
-
         if (hookType != type) {
-            clear(false);
+            clear();
             hookType = type;
         }
-
         int maximum = ItemHook.isInhibited(stack) ? 1 : type.getCount();
-        int active = 0;
-        for (HookAnchor hook : hooks) {
-            if (hook.getStatus() != HookStatus.RETRACTING) {
-                active++;
+        trimActive(maximum - 1);
+        if (hooks.size() >= MAX_VISIBLE_HOOKS) {
+            // Active hooks are capped at half the snapshot capacity.
+            for (Iterator<HookAnchor> iterator = hooks.iterator(); iterator.hasNext();) {
+                if (iterator.next()
+                    .getStatus() == HookStatus.RETRACTING) {
+                    iterator.remove();
+                    break;
+                }
             }
         }
-        if (active >= maximum) {
-            retractOldest();
-        }
-
-        Vec3 serverLook = Vec3.fromMinecraft(player.getLookVec())
-            .normalize();
         Vec3 direction = requestedDirection == null ? Vec3.ZERO : requestedDirection.normalize();
-        // Keep the client's exact click-time aim when it agrees with the server's
-        // tracked rotation, but reject forged directions.
-        if (direction.lengthSquared() < 0.99D || direction.dot(serverLook) < 0.8660254037844386D) {
-            direction = serverLook;
+        if (direction.lengthSquared() < 0.99D) {
+            direction = Vec3.fromMinecraft(player.getLookVec())
+                .normalize();
         }
+        hooks.add(new HookAnchor(UUID.randomUUID(), Vec3.eye(player), direction, HookStatus.EXTENDING));
+        HookFeedback.shot(player);
+        cooldown = COOLDOWN_TICKS;
+        syncNow();
+    }
 
-        Vec3 start = Vec3.waist(player);
-        Vec3 eye = new Vec3(player.posX, player.posY + player.getEyeHeight(), player.posZ);
-        Vec3 sightEnd = eye.add(direction.scale(type.getRange() + type.getHookLength()));
-        MovingObjectPosition aimedHit = rayTrace(eye, sightEnd);
-        Vec3 hitPosition = aimedHit != null && aimedHit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK
-            ? Vec3.fromMinecraft(aimedHit.hitVec)
-            : null;
-        direction = HookAim.launchDirection(start, eye, direction, type.getRange(), hitPosition);
-
-        HookAnchor hook = new HookAnchor(UUID.randomUUID(), start, direction, HookStatus.EXTENDING);
-        hooks.add(hook);
-        // The eye ray is already an authoritative block trace. Reusing its exact
-        // result for a touching wall avoids the 1.7.10 ray tracer occasionally
-        // dropping a second, very short chest-to-face trace on a block boundary.
-        // Other shots still use the hook body's normal first collision segment.
-        if (HookAim.isCloseSightHit(eye, hitPosition, CLOSE_WALL_SIGHT_DISTANCE)) {
-            plantAtHit(hook, aimedHit, start);
-        } else {
-            double initialContactReach = Math.min(type.getProjectileSpeed(), type.getRange()) + type.getHookLength();
-            tryPlant(hook, start.add(direction.scale(initialContactReach)), start);
+    private void trimActive(int limit) {
+        int active = 0;
+        // Keep the newest active hooks when replacing an anchor or inhibiting a multi-hook item.
+        for (int i = hooks.size() - 1; i >= 0; i--) {
+            HookAnchor hook = hooks.get(i);
+            if (hook.getStatus() != HookStatus.RETRACTING && ++active > limit) {
+                startRetracting(hook, true);
+            }
         }
-        updateCenter();
-        cooldown = 4;
+    }
+
+    private void startRetracting(HookAnchor hook, boolean manual) {
+        if (hook.getStatus() == HookStatus.RETRACTING) {
+            return;
+        }
+        hook.setStatus(HookStatus.RETRACTING);
         dirty = true;
         if (!player.worldObj.isRemote) {
-            syncNow();
+            if (manual) {
+                HookFeedback.retract(player, hook);
+            } else {
+                HookFeedback.miss(player);
+            }
         }
     }
 
     public void retract(UUID id) {
-        if (player == null || player.worldObj.isRemote || id == null) {
+        if (player == null || player.worldObj.isRemote) {
             return;
         }
         for (HookAnchor hook : hooks) {
             if (hook.getId()
                 .equals(id)) {
-                hook.setStatus(HookStatus.RETRACTING);
-                dirty = true;
+                startRetracting(hook, true);
                 updateCenter();
                 syncNow();
                 return;
@@ -187,428 +166,185 @@ public final class HookData implements IExtendedEntityProperties {
         }
     }
 
-    public void retractAll(boolean boost) {
-        if (player == null || player.worldObj.isRemote) {
-            return;
-        }
-        if (boost && hasPlantedHooks()) {
-            applyReleaseVelocity();
-            player.velocityChanged = true;
-            ForgeHooks.onLivingJump(player);
-            if (player instanceof EntityPlayerMP) {
-                ((EntityPlayerMP) player).playerNetServerHandler.sendPacket(new S12PacketEntityVelocity(player));
+    public void predictRetract(UUID id) {
+        for (HookAnchor hook : hooks) {
+            if (hook.getId()
+                .equals(id)) {
+                predictRetraction(hook);
+                updateCenter();
+                return;
             }
         }
-        clear(true);
     }
 
-    /**
-     * Removes the local anchors before vanilla movement runs, preventing an old
-     * planted snapshot from tugging against the server's release velocity.
-     */
+    private void predictRetraction(HookAnchor hook) {
+        if (hook.getStatus() != HookStatus.RETRACTING) {
+            pendingRetractions.put(hook.getId(), player.ticksExisted + 20);
+            startRetracting(hook, true);
+        }
+    }
+
+    public void retractAll(boolean boost) {
+        if (player != null && !player.worldObj.isRemote) {
+            release(boost);
+            syncNow();
+        }
+    }
+
     public void predictRetractAll(boolean boost) {
-        if (player == null || !player.worldObj.isRemote || !HookedMod.proxy.isLocalPlayer(player)) {
+        if (player != null && player.worldObj.isRemote && HookedMod.proxy.isLocalPlayer(player)) {
+            release(boost);
+        }
+    }
+
+    private void release(boolean boost) {
+        if (creativeHook() && boost) {
             return;
         }
         if (boost && hasPlantedHooks()) {
-            applyReleaseVelocity();
+            // The release key runs after this tick's pull in ReHooked. Its momentum takes over next tick.
+            lastPullBeforeRelease = pullVelocity();
+            if (lastPullBeforeRelease != null) {
+                Vec3 travelled = lastPosition == null ? Vec3.ZERO : position().subtract(lastPosition);
+                momentum = reduceCollisions(HookMotion.releaseVelocity(travelled));
+            }
         }
-        localReleaseGraceTicks = LOCAL_RELEASE_GRACE_TICKS;
-        clear(false);
-    }
-
-    private void applyReleaseVelocity() {
-        double jumpSpeed = HookMotion.BASE_RELEASE_JUMP_SPEED;
-        if (player.isPotionActive(Potion.jump)) {
-            jumpSpeed += (player.getActivePotionEffect(Potion.jump)
-                .getAmplifier() + 1) * 0.1D;
-        }
-        Vec3 velocity = HookMotion.releaseVelocity(
-            new Vec3(player.motionX, player.motionY, player.motionZ),
-            jumpSpeed,
-            !pullStoppedByCollision);
-        player.motionX = velocity.x;
-        player.motionY = velocity.y;
-        player.motionZ = velocity.z;
-        player.onGround = false;
-        player.isAirBorne = true;
-        player.fallDistance = 0.0F;
-    }
-
-    public void moveRedHook(double strafe, double forward, double vertical) {
-        if (player == null || player.worldObj.isRemote && !HookedMod.proxy.isLocalPlayer(player)
-            || !HookedConfig.isRedHookFlightEnabled()
-            || hookType != HookType.RED
-            || !hasPlantedHooks()
-            || center == null) {
-            return;
-        }
-
-        strafe = clampFinite(strafe);
-        forward = clampFinite(forward);
-        vertical = clampFinite(vertical);
-        int planted = countPlanted();
-        if (planted == 1) {
-            strafe = 0.0D;
-            forward = 0.0D;
-        }
-
-        double magnitude = Math.sqrt(strafe * strafe + forward * forward);
-        if (magnitude > 1.0D) {
-            strafe /= magnitude;
-            forward /= magnitude;
-        }
-        double yaw = Math.toRadians(player.rotationYaw);
-        Vec3 offset = new Vec3(
-            (strafe * Math.cos(yaw) - forward * Math.sin(yaw)) * RED_MOVEMENT_SPEED,
-            vertical * RED_MOVEMENT_SPEED,
-            (forward * Math.cos(yaw) + strafe * Math.sin(yaw)) * RED_MOVEMENT_SPEED);
-        if (offset.lengthSquared() < 1.0E-6D) {
-            return;
-        }
-
-        // Advance from the synchronized suspension center, but run collision
-        // against the complete player-to-target displacement. Testing only the
-        // incremental offset incorrectly blocks a descending center whenever the
-        // player's body has already reached the floor below it.
-        Vec3 waist = Vec3.waist(player);
-        Vec3 requested = waist.add(
-            collide(
-                center.add(offset)
-                    .subtract(waist)));
-        List<HookAnchor> plantedHooks = getPlantedHooks();
-        List<Vec3> anchors = new ArrayList<Vec3>(plantedHooks.size());
-        for (HookAnchor hook : plantedHooks) {
-            anchors.add(hook.getPosition());
-        }
-        RedHookGeometry.Result result = RedHookGeometry
-            .constrain(requested, anchors, hookType.getRange() - 1.0D / 16.0D);
-        double[] weights = result.getWeights();
-        if (plantedHooks.size() == 1) {
-            redVerticalOffset = plantedHooks.get(0)
-                .getPosition().y - result.getPoint().y;
-            plantedHooks.get(0)
-                .setWeight(1.0D);
-        } else {
-            redVerticalOffset = 0.0D;
-            for (int index = 0; index < plantedHooks.size(); index++) {
-                plantedHooks.get(index)
-                    .setWeight(weights[index]);
+        for (HookAnchor hook : hooks) {
+            if (player.worldObj.isRemote) {
+                predictRetraction(hook);
+            } else {
+                startRetracting(hook, true);
             }
         }
         updateCenter();
-        if (!player.worldObj.isRemote) {
-            dirty = true;
-        }
+    }
+
+    private Vec3 position() {
+        return new Vec3(player.posX, player.boundingBox.minY, player.posZ);
+    }
+
+    private boolean creativeHook() {
+        return hookType != null && hookType.usesFlight();
     }
 
     public void tick() {
         if (player == null) {
             return;
         }
-
-        if (player.worldObj.isRemote && !HookedMod.proxy.isLocalPlayer(player)) {
-            advanceRemoteHooks();
-            updateCenter();
-            return;
-        }
-
-        if (localReleaseGraceTicks > 0) {
-            localReleaseGraceTicks--;
-        }
-
-        if (cooldown > 0) {
-            cooldown--;
-        }
-
-        ItemStack stack = ItemHook.findUsableHook(player);
-        HookType equippedType = ItemHook.getType(stack);
-        if (equippedType == null || hookType != null && equippedType != hookType) {
-            if (!hooks.isEmpty()) {
-                clear(!player.worldObj.isRemote);
+        boolean remoteObserver = player.worldObj.isRemote && !HookedMod.proxy.isLocalPlayer(player);
+        if (!remoteObserver) {
+            if (cooldown > 0) {
+                cooldown--;
             }
-            hookType = equippedType;
-            return;
+            ItemStack stack = ItemHook.findUsableHook(player);
+            HookType equipped = ItemHook.getType(stack);
+            if (equipped != hookType) {
+                clear();
+                hookType = equipped;
+            }
+            if (hookType != null) {
+                trimActive(ItemHook.isInhibited(stack) ? 1 : hookType.getCount());
+            }
+            updateCenter();
+            applyMovement();
+            lastPosition = position();
         }
-        hookType = equippedType;
-        if (hookType == null) {
-            return;
+        for (HookAnchor hook : hooks) {
+            hook.beginTick();
         }
-
-        int maximum = ItemHook.isInhibited(stack) ? 1 : hookType.getCount();
-        while (countPlanted() > maximum) {
-            retractOldestPlanted();
+        if (hookType != null) {
+            advanceHooks();
         }
-
-        boolean changed = advanceHooks();
         updateCenter();
-        applyMovement();
-
         if (!player.worldObj.isRemote) {
             ticksSinceSync++;
-            if (changed || dirty || ticksSinceSync >= HookedConfig.getStateSyncInterval() && !hooks.isEmpty()) {
+            if (dirty || !hooks.isEmpty() && ticksSinceSync >= HookedConfig.getStateSyncInterval()) {
                 syncNow();
             }
         }
     }
 
-    private void advanceRemoteHooks() {
-        if (hookType == null) {
-            return;
-        }
+    private void advanceHooks() {
         Vec3 waist = Vec3.waist(player);
+        double range = hookType.getRange();
         Iterator<HookAnchor> iterator = hooks.iterator();
         while (iterator.hasNext()) {
             HookAnchor hook = iterator.next();
-            if (hook.getStatus() == HookStatus.EXTENDING) {
-                double distanceLeft = hookType.getRange() - Math.sqrt(
-                    hook.getPosition()
-                        .distanceSquared(waist));
-                if (distanceLeft <= 0.0D) {
-                    hook.setStatus(HookStatus.RETRACTING);
-                } else {
-                    double step = Math.min(hookType.getProjectileSpeed(), distanceLeft);
-                    hook.setPosition(
-                        hook.getPosition()
-                            .add(
-                                hook.getDirection()
-                                    .scale(step)));
-                }
-            } else if (hook.getStatus() == HookStatus.RETRACTING) {
-                Vec3 relative = waist.subtract(hook.getPosition());
-                if (relative.length() <= hookType.getRetractSpeed()) {
-                    iterator.remove();
-                } else {
-                    hook.setPosition(
-                        hook.getPosition()
-                            .add(
-                                relative.normalize()
-                                    .scale(hookType.getRetractSpeed())));
-                }
-            }
-        }
-    }
-
-    private boolean advanceHooks() {
-        boolean changed = false;
-        com.thecodewarrior.hooked.common.Vec3 waist = com.thecodewarrior.hooked.common.Vec3.waist(player);
-        Iterator<HookAnchor> iterator = hooks.iterator();
-        while (iterator.hasNext()) {
-            HookAnchor hook = iterator.next();
-            if (hook.getStatus() == HookStatus.RETRACTING) {
-                double speed = hookType.getRetractSpeed();
-                com.thecodewarrior.hooked.common.Vec3 toPlayer = waist.subtract(hook.getPosition());
-                if (toPlayer.length() <= speed) {
-                    iterator.remove();
-                    changed = true;
-                    continue;
-                }
-                hook.setPosition(
-                    hook.getPosition()
-                        .add(
-                            toPlayer.normalize()
-                                .scale(speed)));
-                changed = true;
-                continue;
-            }
-
-            if (hook.getStatus() == HookStatus.EXTENDING) {
-                double distanceLeft = hookType.getRange() - Math.sqrt(
-                    hook.getPosition()
-                        .distanceSquared(waist));
-                if (distanceLeft <= 0.0D) {
-                    hook.setStatus(HookStatus.RETRACTING);
-                    changed = true;
-                    continue;
-                }
-
-                double step = Math.min(hookType.getProjectileSpeed(), distanceLeft);
-                com.thecodewarrior.hooked.common.Vec3 next = hook.getPosition()
-                    .add(
-                        hook.getDirection()
-                            .scale(step));
-                if (!player.worldObj.isRemote) {
-                    Vec3 traceEnd = next.add(
-                        hook.getDirection()
-                            .scale(hookType.getHookLength()));
-                    if (tryPlant(hook, traceEnd, waist)) {
-                        changed = true;
-                    } else {
-                        hook.setPosition(next);
-                        changed = true;
+            Vec3 pos = hook.getPosition();
+            double distance = pos.subtract(waist)
+                .length();
+            switch (hook.getStatus()) {
+                case EXTENDING:
+                    double speed = hookType.getProjectileSpeed();
+                    if (distance > range || hook.hasTravelled() && speed >= range) {
+                        startRetracting(hook, false);
+                        break;
                     }
-                } else {
-                    hook.setPosition(next);
-                }
+                    Vec3 next = pos.add(
+                        hook.getDirection()
+                            .scale(Math.min(speed, range)));
+                    MovingObjectPosition hit = rayTrace(pos, next.add(PROJECTILE_EYE_OFFSET));
+                    if (hit == null) {
+                        hook.setPosition(next);
+                    } else {
+                        Vec3 contact = Vec3.fromMinecraft(hit.hitVec);
+                        Vec3 shot = contact.subtract(pos)
+                            .normalize();
+                        hook.setDirection(shot);
+                        hook.plant(
+                            hit.blockX,
+                            hit.blockY,
+                            hit.blockZ,
+                            ForgeDirection.getOrientation(hit.sideHit),
+                            contact.subtract(shot.scale(hookType.getHookLength())));
+                        if (!player.worldObj.isRemote) {
+                            HookFeedback.hit(player, hook);
+                        }
+                        dirty = true;
+                    }
+                    break;
+                case PLANTED:
+                    if (!player.worldObj.isRemote
+                        && (!player.worldObj.blockExists(hook.getBlockX(), hook.getBlockY(), hook.getBlockZ())
+                            || player.worldObj.isAirBlock(hook.getBlockX(), hook.getBlockY(), hook.getBlockZ())
+                            || creativeHook() && distance > 2.2D * range)) {
+                        startRetracting(hook, false);
+                    }
+                    break;
+                case RETRACTING:
+                    if (distance < 5.0D) {
+                        iterator.remove();
+                        dirty = true;
+                    } else {
+                        Vec3 toPlayer = waist.subtract(pos);
+                        hook.setDirection(toPlayer);
+                        double playerSpeed = new Vec3(player.motionX, player.motionY, player.motionZ).length();
+                        hook.setPosition(pos.add(toPlayer.clampLength(hookType.getRetractSpeed() + playerSpeed)));
+                    }
+                    break;
+                default:
+                    break;
             }
-
-            if (hook.getPosition()
-                .distanceSquared(waist) > hookType.getRangeSquared() * 1.05D) {
-                hook.setStatus(HookStatus.RETRACTING);
-                changed = true;
-            }
-
-            if (!player.worldObj.isRemote && hook.getStatus() == HookStatus.PLANTED && !isAnchorStillValid(hook)) {
-                hook.setStatus(HookStatus.RETRACTING);
-                changed = true;
-            }
         }
-        return changed;
     }
 
-    private boolean tryPlant(HookAnchor hook, Vec3 traceEnd, Vec3 waist) {
-        return plantAtHit(hook, rayTrace(hook.getPosition(), traceEnd), waist);
-    }
-
-    private boolean plantAtHit(HookAnchor hook, MovingObjectPosition hit, Vec3 waist) {
-        if (hit == null || hit.typeOfHit != MovingObjectPosition.MovingObjectType.BLOCK) {
-            return false;
-        }
-        ForgeDirection side = ForgeDirection.getOrientation(hit.sideHit);
-        Vec3 hitPosition = Vec3.fromMinecraft(hit.hitVec)
-            .subtract(
-                hook.getDirection()
-                    .scale(hookType.getHookLength()));
-        hook.plant(hit.blockX, hit.blockY, hit.blockZ, side, hitPosition);
-        if (hookType == HookType.RED && countPlanted() == 1) {
-            // A single red anchor permits movement on the vertical rope below it.
-            redVerticalOffset = Math
-                .max(0.0D, Math.min(hookType.getRange() - 1.0D / 16.0D, hook.getPosition().y - waist.y));
-        }
-        return true;
-    }
-
-    private MovingObjectPosition rayTrace(com.thecodewarrior.hooked.common.Vec3 start,
-        com.thecodewarrior.hooked.common.Vec3 end) {
-        return player.worldObj.rayTraceBlocks(start.toMinecraft(), end.toMinecraft(), false);
-    }
-
-    private boolean isAnchorStillValid(HookAnchor hook) {
-        if (!player.worldObj.blockExists(hook.getBlockX(), hook.getBlockY(), hook.getBlockZ())) {
-            return false;
-        }
-        Block block = player.worldObj.getBlock(hook.getBlockX(), hook.getBlockY(), hook.getBlockZ());
-        return block != null && !block.isAir(player.worldObj, hook.getBlockX(), hook.getBlockY(), hook.getBlockZ());
+    private MovingObjectPosition rayTrace(Vec3 start, Vec3 end) {
+        // Ignore fluids and non-colliding decorative blocks, like ClipContext.Block.COLLIDER.
+        MovingObjectPosition hit = player.worldObj
+            .func_147447_a(start.toMinecraft(), end.toMinecraft(), false, true, false);
+        return hit != null && hit.typeOfHit == MovingObjectPosition.MovingObjectType.BLOCK ? hit : null;
     }
 
     private void updateCenter() {
-        com.thecodewarrior.hooked.common.Vec3 sum = com.thecodewarrior.hooked.common.Vec3.ZERO;
-        double total = 0.0D;
+        Vec3 sum = Vec3.ZERO;
         int planted = 0;
         for (HookAnchor hook : hooks) {
-            if (hook.getStatus() != HookStatus.PLANTED) {
-                continue;
-            }
-            sum = sum.add(
-                hook.getPosition()
-                    .scale(hook.getWeight()));
-            total += hook.getWeight();
-            planted++;
-        }
-        center = planted == 0 || total <= 0.0D ? null : sum.scale(1.0D / total);
-        if (hookType == HookType.RED && planted == 1 && center != null) {
-            center = center.subtract(new com.thecodewarrior.hooked.common.Vec3(0.0D, redVerticalOffset, 0.0D));
-        } else if (planted != 1) {
-            redVerticalOffset = 0.0D;
-        }
-    }
-
-    private List<HookAnchor> getPlantedHooks() {
-        List<HookAnchor> planted = new ArrayList<HookAnchor>(4);
-        for (HookAnchor hook : hooks) {
             if (hook.getStatus() == HookStatus.PLANTED) {
-                planted.add(hook);
+                sum = sum.add(hook.getPosition());
+                planted++;
             }
         }
-        return planted;
-    }
-
-    @SuppressWarnings("rawtypes")
-    private Vec3 collide(Vec3 requested) {
-        double x = requested.x;
-        double y = requested.y;
-        double z = requested.z;
-        net.minecraft.util.AxisAlignedBB box = player.boundingBox;
-        List collisions = player.worldObj.getCollidingBoundingBoxes(player, box.addCoord(x, y, z));
-        for (Object collision : collisions) {
-            y = ((net.minecraft.util.AxisAlignedBB) collision).calculateYOffset(box, y);
-        }
-        net.minecraft.util.AxisAlignedBB moved = box.getOffsetBoundingBox(0.0D, y, 0.0D);
-        for (Object collision : collisions) {
-            x = ((net.minecraft.util.AxisAlignedBB) collision).calculateXOffset(moved, x);
-        }
-        moved = moved.getOffsetBoundingBox(x, 0.0D, 0.0D);
-        for (Object collision : collisions) {
-            z = ((net.minecraft.util.AxisAlignedBB) collision).calculateZOffset(moved, z);
-        }
-        return new Vec3(x, y, z);
-    }
-
-    private static double clampFinite(double value) {
-        return Double.isNaN(value) || Double.isInfinite(value) ? 0.0D : Math.max(-1.0D, Math.min(1.0D, value));
-    }
-
-    private void applyMovement() {
-        if (center == null || hookType == null || localReleaseGraceTicks > 0) {
-            pullStoppedByCollision = false;
-            return;
-        }
-        com.thecodewarrior.hooked.common.Vec3 pull = center
-            .subtract(com.thecodewarrior.hooked.common.Vec3.waist(player));
-        pullStoppedByCollision = HookMotion.isPullStalled(
-            new Vec3(player.motionX, player.motionY, player.motionZ),
-            pull,
-            player.isCollidedHorizontally);
-        double distance = pull.length();
-        if (distance < 1.0E-5D) {
-            player.motionX = 0.0D;
-            player.motionY = 0.0D;
-            player.motionZ = 0.0D;
-            player.fallDistance = 0.0F;
-            return;
-        }
-        double pullSpeed = hookType.getPullSpeed();
-        com.thecodewarrior.hooked.common.Vec3 target = pull.clampLength(pullSpeed);
-        if (distance <= pullSpeed) {
-            player.motionX = target.x;
-            player.motionY = target.y;
-            player.motionZ = target.z;
-        } else {
-            cancelMotionAwayFromAnchors();
-            double force = 0.5D;
-            player.motionX = approach(player.motionX, target.x, force);
-            player.motionY = approach(player.motionY, target.y, force);
-            player.motionZ = approach(player.motionZ, target.z, force);
-        }
-        player.fallDistance = 0.0F;
-    }
-
-    private void cancelMotionAwayFromAnchors() {
-        Vec3 motion = new Vec3(player.motionX, player.motionY, player.motionZ);
-        Vec3 waist = Vec3.waist(player);
-        for (HookAnchor hook : hooks) {
-            if (hook.getStatus() != HookStatus.PLANTED) {
-                continue;
-            }
-            Vec3 towardAnchor = hook.getPosition()
-                .subtract(waist)
-                .normalize();
-            double projection = motion.dot(towardAnchor);
-            if (projection < 0.0D) {
-                motion = motion.subtract(towardAnchor.scale(projection));
-            }
-        }
-        player.motionX = motion.x;
-        player.motionY = motion.y;
-        player.motionZ = motion.z;
-    }
-
-    private static double approach(double current, double target, double factor) {
-        if (Math.abs(current) >= Math.abs(target) && Math.signum(current) == Math.signum(target)) {
-            return current;
-        }
-        double adjusted = current + target * factor;
-        return Math.abs(adjusted) > Math.abs(target) ? target : adjusted;
+        center = planted == 0 ? null : sum.scale(1.0D / planted);
     }
 
     private int countPlanted() {
@@ -621,35 +357,120 @@ public final class HookData implements IExtendedEntityProperties {
         return count;
     }
 
-    private void retractOldest() {
-        for (HookAnchor hook : hooks) {
-            if (hook.getStatus() != HookStatus.RETRACTING) {
-                hook.setStatus(HookStatus.RETRACTING);
-                dirty = true;
-                return;
+    private Vec3 pullVelocity() {
+        if (center == null) {
+            return null;
+        }
+        Vec3 waist = Vec3.waist(player);
+        boolean creative = creativeHook();
+        Vec3 destination = creative ? RedHookGeometry.closestPoint(hooks, waist) : center;
+        Vec3 displacement = destination.subtract(waist);
+        if (creative && displacement.lengthSquared() == 0.0D) {
+            return null;
+        }
+        return HookMotion.pullVelocity(
+            reduceCollisions(displacement),
+            hookType.getPullSpeed(),
+            creative && player.worldObj.isRemote);
+    }
+
+    private Vec3 reduceCollisions(Vec3 travel) {
+        Vec3 waist = Vec3.waist(player);
+        Vec3 eye = Vec3.eye(player);
+        return new Vec3(
+            clipAxis(waist, eye.add(new Vec3(travel.x, 0.0D, 0.0D)), travel.x, 1.0D),
+            clipAxis(waist, eye.add(new Vec3(0.0D, travel.y, 0.0D)), travel.y, 1.5D),
+            clipAxis(waist, eye.add(new Vec3(0.0D, 0.0D, travel.z)), travel.z, 1.0D));
+    }
+
+    private double clipAxis(Vec3 waist, Vec3 end, double travel, double clearance) {
+        if (travel == 0.0D) {
+            return 0.0D;
+        }
+        MovingObjectPosition hit = rayTrace(waist, end);
+        if (hit == null) {
+            return travel;
+        }
+        double distance = Vec3.fromMinecraft(hit.hitVec)
+            .subtract(waist)
+            .length();
+        return distance <= clearance ? 0.0D : Math.copySign(distance, travel);
+    }
+
+    private void applyMovement() {
+        int planted = countPlanted();
+        setBoundedFlight(creativeHook() && planted >= 2);
+        if (planted > 0) {
+            player.fallDistance = 0.0F;
+            player.onGround = false;
+            momentum = null;
+            if (player instanceof EntityPlayerMP && ((EntityPlayerMP) player).playerNetServerHandler != null) {
+                HookSuspension.hold((EntityPlayerMP) player);
             }
+        }
+        Vec3 velocity = pullVelocity();
+        if (lastPullBeforeRelease != null) {
+            velocity = lastPullBeforeRelease;
+            lastPullBeforeRelease = null;
+        } else if (HookMotion.hasMomentum(momentum) && !player.capabilities.isFlying) {
+            velocity = reduceCollisions(momentum);
+            momentum = HookMotion.nextMomentum(velocity, player.onGround || player.isInWater());
+        } else {
+            momentum = null;
+        }
+        if (velocity != null) {
+            player.motionX = velocity.x;
+            player.motionY = velocity.y;
+            player.motionZ = velocity.z;
         }
     }
 
-    private void retractOldestPlanted() {
-        for (HookAnchor hook : hooks) {
-            if (hook.getStatus() == HookStatus.PLANTED) {
-                hook.setStatus(HookStatus.RETRACTING);
-                dirty = true;
+    private void setBoundedFlight(boolean enable) {
+        // The server owns the ability packet. Keep creative mode and previously equipped flight items intact.
+        if (!(player instanceof EntityPlayerMP)) {
+            return;
+        }
+        if (boundedFlight == enable) {
+            if (!enable || player.capabilities.allowFlying) {
                 return;
             }
+            // A removed GTNH flight item or a game-mode change revoked permission while the ropes still hold.
+            // Reacquire only a lost permission; a player may deliberately toggle flight off inside the box.
         }
+        boundedFlight = enable;
+        if (enable) {
+            grantedPermission = !player.capabilities.allowFlying;
+            startedFlying = !player.capabilities.isFlying;
+            player.capabilities.allowFlying = true;
+            player.capabilities.isFlying = true;
+        } else {
+            if (!player.capabilities.isCreativeMode) {
+                if (grantedPermission) {
+                    player.capabilities.allowFlying = false;
+                }
+                if (startedFlying || grantedPermission) {
+                    player.capabilities.isFlying = false;
+                }
+            }
+            grantedPermission = false;
+            startedFlying = false;
+        }
+        player.sendPlayerAbilities();
     }
 
-    private void clear(boolean synchronize) {
+    public void clear() {
         hooks.clear();
+        pendingRetractions.clear();
         center = null;
-        redVerticalOffset = 0.0D;
-        pullStoppedByCollision = false;
+        momentum = null;
+        lastPullBeforeRelease = null;
+        lastPosition = null;
+        setBoundedFlight(false);
         dirty = true;
-        if (synchronize && player != null && !player.worldObj.isRemote) {
-            syncNow();
-        }
+    }
+
+    public void endFlight() {
+        setBoundedFlight(false);
     }
 
     public void syncTo(EntityPlayerMP recipient) {
@@ -657,9 +478,6 @@ public final class HookData implements IExtendedEntityProperties {
     }
 
     private void syncNow() {
-        if (player == null || player.worldObj.isRemote) {
-            return;
-        }
         MessageHookSync packet = MessageHookSync.fromPlayer(player, this);
         HookNetwork.CHANNEL.sendToAllAround(
             packet,
@@ -674,71 +492,37 @@ public final class HookData implements IExtendedEntityProperties {
     }
 
     public void applySnapshot(MessageHookSync snapshot) {
-        if (player != null && player.worldObj.isRemote
-            && HookedMod.proxy.isLocalPlayer(player)
-            && localReleaseGraceTicks > 0
-            && !snapshot.getHooks()
-                .isEmpty()) {
-            // This snapshot was already in flight when the client predicted a
-            // release. Keep the anchors gone until the server's empty snapshot
-            // acknowledges the queued retract action.
-            return;
+        Map<UUID, HookAnchor> previous = new HashMap<UUID, HookAnchor>();
+        for (HookAnchor hook : hooks) {
+            previous.put(hook.getId(), hook);
         }
-        HookType snapshotType = HookType.byOrdinal(snapshot.getHookTypeOrdinal());
-        boolean localRedPrediction = player != null && player.worldObj.isRemote
-            && HookedMod.proxy.isLocalPlayer(player)
-            && hookType == HookType.RED
-            && snapshotType == HookType.RED;
-        Map<UUID, Double> predictedWeights = new HashMap<UUID, Double>();
-        double predictedVerticalOffset = redVerticalOffset;
-        if (localRedPrediction) {
-            for (HookAnchor hook : hooks) {
-                if (hook.getStatus() == HookStatus.PLANTED) {
-                    predictedWeights.put(hook.getId(), hook.getWeight());
-                }
-            }
-        }
-
-        hookType = snapshotType;
-        redVerticalOffset = snapshot.getRedVerticalOffset();
+        hookType = HookType.byOrdinal(snapshot.getHookTypeOrdinal());
         hooks.clear();
-        for (HookAnchor anchor : snapshot.getHooks()) {
-            hooks.add(anchor);
-        }
-        if (localRedPrediction && predictedWeights.size() == countPlanted()) {
-            boolean sameAnchors = true;
-            for (HookAnchor hook : hooks) {
-                if (hook.getStatus() == HookStatus.PLANTED && !predictedWeights.containsKey(hook.getId())) {
-                    sameAnchors = false;
-                    break;
-                }
+        Set<UUID> unconfirmed = new HashSet<UUID>();
+        for (HookAnchor hook : snapshot.getHooks()) {
+            HookAnchor old = previous.get(hook.getId());
+            if (old != null) {
+                hook.setPreviousPosition(old.getPreviousPosition());
             }
-            if (sameAnchors) {
-                redVerticalOffset = predictedVerticalOffset;
-                for (HookAnchor hook : hooks) {
-                    Double weight = predictedWeights.get(hook.getId());
-                    if (weight != null) {
-                        hook.setWeight(weight);
-                    }
-                }
+            Integer expiry = pendingRetractions.get(hook.getId());
+            if (expiry != null && player.ticksExisted <= expiry && hook.getStatus() != HookStatus.RETRACTING) {
+                hook.setStatus(HookStatus.RETRACTING);
+                unconfirmed.add(hook.getId());
             }
+            hooks.add(hook);
         }
+        pendingRetractions.keySet()
+            .retainAll(unconfirmed);
         updateCenter();
-        if (snapshot.getHooks()
-            .isEmpty()) {
-            localReleaseGraceTicks = 0;
-        }
-    }
-
-    public double getRedVerticalOffset() {
-        return redVerticalOffset;
     }
 
     @Override
     public void saveNBTData(NBTTagCompound compound) {
         NBTTagCompound data = new NBTTagCompound();
         data.setByte("type", (byte) (hookType == null ? -1 : hookType.ordinal()));
-        data.setDouble("redVerticalOffset", redVerticalOffset);
+        data.setBoolean("boundedFlight", boundedFlight);
+        data.setBoolean("grantedPermission", grantedPermission);
+        data.setBoolean("startedFlying", startedFlying);
         NBTTagList list = new NBTTagList();
         for (HookAnchor hook : hooks) {
             if (hook.getStatus() == HookStatus.PLANTED) {
@@ -757,9 +541,11 @@ public final class HookData implements IExtendedEntityProperties {
         }
         NBTTagCompound data = compound.getCompoundTag(IDENTIFIER);
         hookType = HookType.byOrdinal(data.getByte("type"));
-        redVerticalOffset = data.getDouble("redVerticalOffset");
+        boundedFlight = data.getBoolean("boundedFlight");
+        grantedPermission = data.getBoolean("grantedPermission");
+        startedFlying = data.getBoolean("startedFlying");
         NBTTagList list = data.getTagList("anchors", Constants.NBT.TAG_COMPOUND);
-        for (int i = 0; i < list.tagCount(); i++) {
+        for (int i = 0; i < Math.min(list.tagCount(), HookStats.MAX_ANCHORS); i++) {
             HookAnchor anchor = HookAnchor.readFromNBT(list.getCompoundTagAt(i));
             if (anchor.getStatus() == HookStatus.PLANTED) {
                 hooks.add(anchor);

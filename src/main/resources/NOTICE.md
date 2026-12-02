@@ -25,6 +25,15 @@ port.
 The Minecraft 1.7.10 implementation is an API-level rewrite, but its gameplay types, hook statistics, recipes,
 movement concepts, rendering concepts, registered identity, and portions of its structure are derived from Hooked.
 
+## ReHooked for Minecraft 1.20.1
+
+Prehooked 1.2.0 adapts the handling of its five hooks from omergunr100's
+[ReHooked 1.8.3-1.20.1](https://github.com/Omers-Mods/ReHooked/tree/979ad091241d0858aba4124aada2e2b2058022c8).
+The seven hook impact and miss recordings and the two hook particle sprites come from that revision.
+ReHooked is distributed under the BSD 2-Clause License, copyright (c) 2024, omergunr100.
+The complete notice is in `LICENSES/ReHooked-BSD-2-Clause.txt` and in the JAR at
+`META-INF/licenses/ReHooked-BSD-2-Clause.txt`.
+
 ## Art and resource provenance
 
 The following release resources are byte-for-byte copies from the pinned upstream repository:

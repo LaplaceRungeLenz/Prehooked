@@ -1,6 +1,7 @@
 package com.thecodewarrior.hooked.common;
 
 import net.minecraft.entity.Entity;
+import net.minecraft.entity.player.EntityPlayer;
 import net.minecraft.nbt.NBTTagCompound;
 
 public final class Vec3 {
@@ -21,8 +22,21 @@ public final class Vec3 {
         return new Vec3(vector.xCoord, vector.yCoord, vector.zCoord);
     }
 
+    public static Vec3 eye(Entity entity) {
+        return new Vec3(entity.posX, entity.boundingBox.minY + eyeHeightAboveFeet(entity), entity.posZ);
+    }
+
     public static Vec3 waist(Entity entity) {
-        return new Vec3(entity.posX, entity.posY + entity.getEyeHeight() * 0.5D, entity.posZ);
+        return new Vec3(entity.posX, entity.boundingBox.minY + eyeHeightAboveFeet(entity) / 1.5D, entity.posZ);
+    }
+
+    private static double eyeHeightAboveFeet(Entity entity) {
+        if (entity instanceof EntityPlayer) {
+            // 1.7.10 uses different posY and default eye offsets on the local client, server and observers.
+            EntityPlayer player = (EntityPlayer) entity;
+            return entity.height * 0.9D + player.getEyeHeight() - player.getDefaultEyeHeight();
+        }
+        return entity.getEyeHeight();
     }
 
     public Vec3 add(Vec3 other) {

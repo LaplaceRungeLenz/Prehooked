@@ -9,7 +9,7 @@ server after changing it.
 | --- | ---: | ---: | --- |
 | `searchLocations` | `1` | `1`–`15` | Bit mask selecting where equipped hooks are discovered |
 | `stateSyncInterval` | `2` | `1`–`20` ticks | Interval between active server hook-state updates |
-| `enableRedHookFlight` | `true` | Boolean | Enables movement inside the region bounded by Red Hook anchors |
+| `enableRedHookFlight` | `true` | Boolean | Enables flight once at least two Red Hook anchors have planted |
 
 `searchLocations` uses `1=Baubles`, `2=held item`, `4=hotbar`, and `8=main inventory`. Add values to enable multiple
 locations. Search order is always Baubles, held item, hotbar, then main inventory.
@@ -24,17 +24,17 @@ Each `hooks.<tier>` category (`wood`, `iron`, `diamond`, `red`, and `ender`) con
 | `rangeBlocks` | `1`–`256` | Maximum firing distance and rope length, in blocks |
 | `projectileSpeedBlocksPerTick` | `0.01`–`128` | Hook-head extension speed |
 | `pullSpeedBlocksPerTick` | `0.01`–`128` | Maximum player speed toward planted anchors |
-| `retractSpeedBlocksPerTick` | `0.01`–`128` | Retracting hook-head speed |
+| `retractSpeedBlocksPerTick` | `0.01`–`256` | Base return speed, increased by the owner's current speed |
 
-Default values:
+Default speeds are in blocks per tick. When upgrading from 1.1.x, each value matching its old default is updated once. Custom values carry forward.
 
 | Tier | Anchors | Range | Projectile speed | Pull speed | Retract speed |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Wood | 1 | 8 | 0.4 | 0.2 | 0.5 |
-| Iron | 2 | 16 | 3.6 | 0.4 | 0.5 |
-| Diamond | 4 | 24 | 5.0 | 1.0 | 1.0 |
-| Red | 4 | 24 | 1.2 | 1.0 | 1.0 |
-| Ender | 1 | 64 | 64.0 | 2.25 | 2.25 |
+| Wood | 1 | 16 | 0.6 | 0.3 | 1.2 |
+| Iron | 2 | 32 | 1.2 | 0.6 | 2.4 |
+| Diamond | 4 | 64 | 2.4 | 1.2 | 4.8 |
+| Red | 3 | 16 | 0.4 | 0.3 | 0.8 |
+| Ender | 1 | 96 | 96 | 2.4 | 192 |
 
 ## Multiplayer authority
 

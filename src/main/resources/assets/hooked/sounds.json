@@ -1,0 +1,19 @@
+{
+  "hook_hit": {
+    "category": "block",
+    "sounds": [
+      "hooked:hook/hit/impact_plank_medium_000",
+      "hooked:hook/hit/impact_plank_medium_001",
+      "hooked:hook/hit/impact_plank_medium_002",
+      "hooked:hook/hit/impact_plank_medium_003",
+      "hooked:hook/hit/impact_plank_medium_004"
+    ]
+  },
+  "hook_miss": {
+    "category": "player",
+    "sounds": [
+      "hooked:hook/miss/belt_handle_1",
+      "hooked:hook/miss/belt_handle_2"
+    ]
+  }
+}

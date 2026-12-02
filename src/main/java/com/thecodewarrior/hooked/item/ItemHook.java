@@ -16,6 +16,7 @@ import net.minecraft.world.World;
 
 import com.thecodewarrior.hooked.HookedConfig;
 import com.thecodewarrior.hooked.HookedMod;
+import com.thecodewarrior.hooked.client.ClientInputHandler;
 import com.thecodewarrior.hooked.common.HookSettings;
 import com.thecodewarrior.hooked.common.HookType;
 
@@ -143,12 +144,22 @@ public final class ItemHook extends Item implements IBauble {
         if (type == null) {
             return;
         }
-        tooltip.add(StatCollector.translateToLocal("tooltip.hooked.hook_" + type.getSerializedName() + ".info"));
+        String info = type == HookType.RED && !type.usesFlight() ? "tooltip.hooked.hook_red.pull"
+            : "tooltip.hooked.hook_" + type.getSerializedName() + ".info";
+        tooltip.add(StatCollector.translateToLocal(info));
         if (type.getCount() > 1 && isInhibited(stack)) {
             tooltip.add(StatCollector.translateToLocal("tooltip.hooked.hook.inhibited"));
         }
-        String fireKey = HookedMod.proxy.getFireKeyName();
-        tooltip.add(StatCollector.translateToLocalFormatted("tooltip.hooked.controls", fireKey, fireKey));
+        tooltip.add(
+            StatCollector.translateToLocalFormatted(
+                "tooltip.hooked.controls",
+                ClientInputHandler.getFireKeyName(),
+                ClientInputHandler.getRetractKeyName()));
+        if (!type.usesFlight()) {
+            tooltip.add(
+                StatCollector
+                    .translateToLocalFormatted("tooltip.hooked.release", ClientInputHandler.getReleaseKeyName()));
+        }
     }
 
     @Override

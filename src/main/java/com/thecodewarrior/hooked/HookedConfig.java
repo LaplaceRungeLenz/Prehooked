@@ -35,8 +35,16 @@ public final class HookedConfig {
     private HookedConfig() {}
 
     public static synchronized void load(File file) {
-        Configuration config = new Configuration(file);
+        Configuration config = new Configuration(file, "2");
         config.load();
+        boolean legacy = config.getLoadedConfigVersion() == null;
+        if (legacy) {
+            migrateTier(config, HookType.WOOD, new HookStats(1, 8, 0.4, 0.2, 0.5));
+            migrateTier(config, HookType.IRON, new HookStats(2, 16, 3.6, 0.4, 0.5));
+            migrateTier(config, HookType.DIAMOND, new HookStats(4, 24, 5, 1, 1));
+            migrateTier(config, HookType.RED, new HookStats(4, 24, 1.2, 1, 1));
+            migrateTier(config, HookType.ENDER, new HookStats(1, 64, 64, 2.25, 2.25));
+        }
 
         int searchLocations = readInt(
             config,
@@ -109,16 +117,47 @@ public final class HookedConfig {
                         category,
                         defaults.getRetractSpeed(),
                         HookStats.MIN_SPEED,
-                        HookStats.MAX_SPEED,
-                        "Speed of a retracting hook head, in blocks per tick.")));
+                        HookStats.MAX_RETRACT_SPEED,
+                        "Base return speed in blocks per tick. Player speed is added while retracting.")));
         }
 
         localSettings = new HookSettings(searchLocations, enableRedHookFlight, stats);
         activeSettings = localSettings;
         serverSettingsActive = false;
 
-        if (config.hasChanged()) {
+        if (legacy || config.hasChanged()) {
             config.save();
+        }
+    }
+
+    private static void migrateTier(Configuration config, HookType type, HookStats previous) {
+        HookStats current = type.getDefaultStats();
+        String category = HOOK_CATEGORY_PREFIX + type.getSerializedName();
+        migrateDefault(config, category, "maxAnchors", previous.getMaxAnchors(), current.getMaxAnchors());
+        migrateDefault(config, category, "rangeBlocks", previous.getRange(), current.getRange());
+        migrateDefault(
+            config,
+            category,
+            "projectileSpeedBlocksPerTick",
+            previous.getProjectileSpeed(),
+            current.getProjectileSpeed());
+        migrateDefault(config, category, "pullSpeedBlocksPerTick", previous.getPullSpeed(), current.getPullSpeed());
+        migrateDefault(
+            config,
+            category,
+            "retractSpeedBlocksPerTick",
+            previous.getRetractSpeed(),
+            current.getRetractSpeed());
+    }
+
+    private static void migrateDefault(Configuration config, String category, String key, Number previous,
+        Number current) {
+        if (config.hasKey(category, key)) {
+            Property property = config.getCategory(category)
+                .get(key);
+            if (Double.compare(property.getDouble(Double.NaN), previous.doubleValue()) == 0) {
+                property.set(current.toString());
+            }
         }
     }
 
